@@ -1,0 +1,21 @@
+{
+  "name": "MPL Tasks — Employee Performance Tracker",
+  "short_name": "MPL Tasks",
+  "description": "Tasks, deadlines and reward points for MPL Steel Pipes employees.",
+  "id": "./",
+  "start_url": "./?source=app",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFFFFF",
+  "theme_color": "#EEF2F5",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ],
+  "shortcuts": [
+    { "name": "My tasks", "url": "./?tab=tasks", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] },
+    { "name": "Leaderboard", "url": "./?tab=board", "icons": [{ "src": "icons/icon-192.png", "sizes": "192x192" }] }
+  ]
+}

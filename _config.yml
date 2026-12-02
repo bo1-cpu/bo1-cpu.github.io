@@ -1,0 +1,2 @@
+# GitHub Pages settings — lets Android verify the app if you later package it as an APK.
+include: [".well-known"]
