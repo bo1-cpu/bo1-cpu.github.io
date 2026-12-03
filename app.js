@@ -41,6 +41,25 @@
     else if (btn.dataset.html != null) { btn.innerHTML = btn.dataset.html; btn.disabled = false; }
   }
 
+  // ------------------------------------------------------------ month labels
+  // Google Sheets can turn "November 2026" into a date; show it as "November 2026" again.
+  const FULL_MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  function monthLabel(v) {
+    const s = String(v == null ? '' : v).trim();
+    if (!s || /^[A-Za-z]+ \d{4}$/.test(s)) return s;
+    const m = /^(?:[A-Za-z]{3},? )?([A-Za-z]{3})[a-z]* (\d{1,2}),? (\d{4})/.exec(s);           // "Sun Nov 01 2026 …"
+    if (m) { const i = MON.findIndex(x => x.toLowerCase() === m[1].toLowerCase()); if (i >= 0) return FULL_MON[i] + ' ' + m[3]; }
+    const iso = /^(\d{4})-(\d{2})/.exec(s);                                                        // "2026-11-01…"
+    if (iso) return FULL_MON[+iso[2] - 1] + ' ' + iso[1];
+    return s;
+  }
+  function cleanData(d) {
+    d.tasks = (d.tasks || []).map(t => { t.month = monthLabel(t.month); return norm(t); });
+    d.currentMonth = monthLabel(d.currentMonth);
+    d.monthList = Array.from(new Set((d.monthList || []).map(monthLabel).filter(Boolean)));
+    return d;
+  }
+
   // ------------------------------------------------------------ task model
   function norm(t) {
     t.status = String(t.status || 'Pending').trim();
@@ -107,7 +126,7 @@
       <circle class="fill" cx="${size / 2}" cy="${size / 2}" r="${r}" stroke-width="${w}" stroke-linecap="round"
         stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${size > 80 ? c.toFixed(1) : (c * (1 - p)).toFixed(1)}" data-to="${(c * (1 - p)).toFixed(1)}" transform="rotate(-90 ${size / 2} ${size / 2})"/>
       <circle class="bore" cx="${size / 2}" cy="${size / 2}" r="${r - w / 2 - (bigRing ? 7 : 2.5)}"/>
-      ${size > 80 ? `<text class="big" x="50%" y="${size / 2 + 6}">${esc(big)}</text><text class="small" x="50%" y="${size / 2 + 24}">${esc(small)}</text>`
+      ${size > 80 ? `<text class="big" x="50%" y="${size / 2 + size * 0.05}" style="font-size:${Math.round(size * 0.23)}px">${esc(big)}</text><text class="small" x="50%" y="${size / 2 + size * 0.19}" style="font-size:${Math.max(10, Math.round(size * 0.088))}px">${esc(small)}</text>`
                   : `<text x="50%" y="${size / 2 + 4}">${esc(big)}</text>`}
     </svg>`;
   }
@@ -121,8 +140,7 @@
     S.loading = true;
     try {
       const d = await Api.data(S.lbMonth);
-      d.tasks = (d.tasks || []).map(norm);
-      S.data = d; S.syncedAt = Date.now();
+      S.data = cleanData(d); S.syncedAt = Date.now();
       if (d.user) setUser({ ...S.user, ...d.user });
       saveCache(); offline(false); render();
     } catch (e) {
@@ -197,6 +215,8 @@
     const done = inMonth.filter(isDone);
     return { total: inMonth.length, done: done.length, onTime: done.filter(t => t.completedWithinTime === 'Yes').length };
   }
+  // Ring size follows the screen: about a third of its width, between 96 and 140 px
+  const heroSize = () => Math.round(Math.min(140, Math.max(96, (Math.min(window.innerWidth, 640) - 32) * 0.34)));
   function viewToday(v) {
     const d = S.data, tasks = d.tasks || [], open = tasks.filter(t => !isDone(t));
     const late = open.filter(t => bucket(t) === 'late').length;
@@ -206,7 +226,7 @@
     if (S.mgr) {
       const top = d.winner;
       html = `<section class="hero">
-        ${ring(ms.total ? ms.done / ms.total : 0, 132, open.length, 'open tasks')}
+        ${ring(ms.total ? ms.done / ms.total : 0, heroSize(), open.length, 'open tasks')}
         <div><div class="hello">${greet()},</div><h2 class="hero-name">${esc(first(S.user.name))}</h2>
         <div class="facts">
           <div><b>${ms.done}/${ms.total}</b>done this month</div>
@@ -218,7 +238,7 @@
       const ps = d.personalStats || {};
       const doneN = (ps.completedOnTime || 0) + (ps.completedLate || 0);
       html = `<section class="hero">
-        ${ring(ms.total ? ms.done / ms.total : 0, 132, signed(ps.totalPoints || 0), 'points')}
+        ${ring(ms.total ? ms.done / ms.total : 0, heroSize(), signed(ps.totalPoints || 0), 'points')}
         <div><div class="hello">${greet()},</div><h2 class="hero-name">${esc(first(S.user.name))}</h2>
         <div class="facts">
           <div>${ps.rank && ps.rank !== '-' ? `Rank <b>#${ps.rank}</b>of ${(d.leaderboard || []).length}` : 'Not ranked yet'}</div>
@@ -568,6 +588,7 @@
       if (e.target.id === 'month') { S.month = e.target.value; taskList(); }
       if (e.target.id === 'lb-month') { S.lbMonth = e.target.value; sync(); }
     });
+    let rz; window.addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (S.user && S.tab === 'today') render(); }, 200); });
     window.addEventListener('popstate', () => closeSheet(true)); // Android back button closes sheets
     window.addEventListener('online', () => { offline(false); sync(true); });
     window.addEventListener('offline', () => offline(true));
@@ -589,7 +610,7 @@
     const c = loadCache();
     if (Api.hasSession() && c && c.user) {
       setUser(c.user); S.syncedAt = c.at || 0;
-      if (c.data) { S.data = c.data; S.data.tasks = (S.data.tasks || []).map(norm); }
+      if (c.data) S.data = cleanData(c.data);
       if (tabParam) S.tab = tabParam;
       showApp(); sync(true);
     } else {
