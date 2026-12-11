@@ -41,6 +41,25 @@
     else if (btn.dataset.html != null) { btn.innerHTML = btn.dataset.html; btn.disabled = false; }
   }
 
+  // ------------------------------------------------------------ completion requests
+  const reqOf = (t) => t && t.request ? t.request : null;
+  const isPendingReq = (t) => !isDone(t) && reqOf(t) && reqOf(t).status === 'Pending';
+  const pendingTasks = () => (S.data && S.data.tasks || []).filter(isPendingReq);
+  // Points the task would get if completed on `ymdStr` (same rules as the server)
+  function pointsFor(t, ymdStr) {
+    const r = (S.data && S.data.pointsRules) || { onTime: 10, earlyPerDay: 2, maxEarly: 6, lateFlat: -5, latePerDay: -2 };
+    const due = parse(t.dueDate), done = parse(ymdStr);
+    if (!due || !done) return null;
+    const diff = Math.round((done - due) / 864e5);
+    return diff <= 0 ? r.onTime + Math.min(-diff * r.earlyPerDay, r.maxEarly) : r.lateFlat + diff * r.latePerDay;
+  }
+  function timing(t, ymdStr) {
+    const due = parse(t.dueDate), done = parse(ymdStr);
+    if (!due || !done) return '';
+    const diff = Math.round((done - due) / 864e5);
+    return diff < 0 ? `${-diff} day${diff === -1 ? '' : 's'} early` : diff === 0 ? 'on the due date' : `${diff} day${diff === 1 ? '' : 's'} late`;
+  }
+
   // ------------------------------------------------------------ month labels
   // Google Sheets can turn "November 2026" into a date; show it as "November 2026" again.
   const FULL_MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
@@ -93,6 +112,8 @@
   function row(t, withPerson) {
     const bits = [];
     if (withPerson) bits.push(`<span>${esc(t.empName)}</span>`);
+    if (isPendingReq(t)) bits.push('<span class="req-tag">Awaiting approval</span>');
+    else if (!isDone(t) && reqOf(t) && reqOf(t).status === 'Rejected') bits.push('<span class="req-tag no">Request not approved</span>');
     if (/in progress/i.test(t.status) && !isDone(t)) bits.push('<span>In progress</span>');
     if (isRepeat(t)) bits.push(`<span>${ic('repeat')}${esc(t.repeatFrequency)}</span>`);
     if (isDone(t) || bucket(t) === 'late') bits.push(`<span class="pts ${t.rewardPoints >= 0 ? 'plus' : 'minus'}">${signed(t.rewardPoints)} pts</span>`);
@@ -141,6 +162,7 @@
     try {
       const d = await Api.data(S.lbMonth);
       S.data = cleanData(d); S.syncedAt = Date.now();
+      setTimeout(popNewRequests, 400);
       if (d.user) setUser({ ...S.user, ...d.user });
       saveCache(); offline(false); render();
     } catch (e) {
@@ -190,7 +212,7 @@
     $('#login').hidden = true; $('#app').hidden = false;
     const me = $('#me-btn'); me.textContent = initials(S.user.name); me.style.background = avColor(S.user.name);
     $('#fab').hidden = !S.mgr;
-    render();
+    render(); updateReqBadge();
   }
   function go(tab) { S.tab = tab; $('#scroll').scrollTop = 0; render(); }
 
@@ -233,6 +255,8 @@
           <div><b>${late}</b>overdue, <b>${week}</b>due this week</div>
           ${top ? `<div>Top: <b>${esc(first(top.name))}</b>${signed(top.totalPoints)} pts</div>` : ''}
         </div></div></section>`;
+      const pend = pendingTasks().length;
+      if (pend) html += `<button class="req-banner" data-open-reqs>${ic('done-req')}<span><b>${pend} task${pend > 1 ? 's' : ''} waiting for your approval</b><small>Employees marked ${pend > 1 ? 'these' : 'this'} as done</small></span>${ic('chev')}</button>`;
       html += groups(open, ['late', 'today', 'week'], true, 6) || empty('Nothing overdue or due this week', 'Your team is on track. Assign a task with the button below.');
     } else {
       const ps = d.personalStats || {};
@@ -365,6 +389,7 @@
       <div class="stepper"><span class="fillbar" style="width:calc(${idx * 50}% - ${idx * 14}px)"></span>
         ${steps.map((s, i) => `<button class="step ${i <= idx ? 'on' : ''} ${i === 2 && idx === 2 ? 'final' : ''}" data-step="${s}" ${S.mgr ? '' : 'disabled'}><i>${i === 2 && idx === 2 ? ic('check') : ''}</i>${s === 'In Progress' ? 'In progress' : s}</button>`).join('')}
       </div>
+      ${S.mgr && isPendingReq(t) ? reviewCard(t, true) : ''}
       ${S.mgr ? `
         <label class="field"><span>Remarks</span><textarea id="rm" rows="2" placeholder="Progress, blockers or completion notes">${esc(t.remarks)}</textarea></label>
         <div class="field"><span>Repeat</span><div class="seg sm" id="rep">${['One-Time', 'Weekly', 'Monthly'].map(r => `<button data-rep="${r}" class="${(isRepeat(t) ? t.repeatFrequency : 'One-Time').toLowerCase() === r.toLowerCase() ? 'on' : ''}">${r === 'One-Time' ? 'Once' : r}</button>`).join('')}</div></div>
@@ -372,8 +397,11 @@
           <button class="action" data-act="remind" ${isDone(t) ? 'disabled' : ''}>${ic('bell')}Send reminder</button>
           <button class="action" data-act="wa" ${t.waLink ? '' : 'disabled'}>${ic('wa')}WhatsApp</button>
         </div>`
-      : `${t.remarks ? `<div class="remark">${esc(t.remarks)}</div>` : ''}<p class="note" style="margin:0">Your manager updates the status when the work is done. Finish before the due date to earn points.</p>`}`,
+      : `${t.remarks ? `<div class="remark">${esc(t.remarks)}</div>` : ''}${employeeRequestBlock(t)}`}`,
     (root) => {
+      wireReviewCards(root);
+      const rqBtn = $('[data-request]', root); if (rqBtn) rqBtn.onclick = () => { closeSheet(); setTimeout(() => requestSheet(t), 260); };
+      const wd = $('[data-withdraw]', root); if (wd) wd.onclick = () => withdraw(t, wd);
       if (!S.mgr) return null;
       $$('[data-step]', root).forEach(btn => btn.onclick = () => setStatus(t, btn.dataset.step));
       $$('[data-rep]', root).forEach(btn => btn.onclick = async () => {
@@ -405,6 +433,150 @@
     toast(status === 'Completed' ? `Marked done for ${first(t.empName)}.` : `Marked ${status.toLowerCase()}.`, 'ok');
     try { await Api.setStatus(t.rowIndex, status); sync(true); }
     catch (e) { Object.assign(t, prev); render(); toast('Not saved: ' + e.message, 'bad'); }
+  }
+
+  // ------------------------------------------------------------ completion request: employee side
+  function employeeRequestBlock(t) {
+    if (isDone(t)) {
+      const q = reqOf(t);
+      return `<p class="note" style="margin:0">Completed on ${short(t.completedOn)}${q && q.status === 'Approved' ? ', approved by your manager' : ''}.</p>`;
+    }
+    const q = reqOf(t);
+    if (q && q.status === 'Pending') {
+      return `<div class="req-box wait"><b>Waiting for approval</b><span>You marked this done on ${short(q.completedOn)}${q.note ? `: "${esc(q.note)}"` : ''}.</span>
+        <button class="text-btn" data-withdraw="${esc(q.id)}">Withdraw request</button></div>`;
+    }
+    const rejected = q && q.status === 'Rejected'
+      ? `<div class="req-box no"><b>Not approved yet</b><span>${esc(q.reviewNote || 'Your manager asked for changes.')}</span></div>` : '';
+    return `${rejected}<button class="btn primary block" data-request>${ic('done-req')}${rejected ? 'Request completion again' : 'I\'ve completed this task'}</button>
+      <p class="note" style="margin:10px 0 0">Your manager approves it, and points are counted from the date you completed it.</p>`;
+  }
+
+  function requestSheet(t) {
+    const today = ymd(today0()), yest = (() => { const d = today0(); d.setDate(d.getDate() - 1); return ymd(d); })();
+    const minDate = t.date && parse(t.date) ? ymd(parse(t.date)) : '';
+    const choices = [['Today', today], ['Yesterday', yest]].filter(([, d]) => !minDate || d >= minDate);
+    openSheet(head('Request completion') + `
+      <p class="note" style="margin:-6px 0 14px">${esc(t.assignedWork)}</p>
+      <form id="rqf" novalidate>
+        <div class="field"><span>When did you complete it?</span>
+          <div class="chips">${choices.map(([l, d], i) => `<button type="button" class="chip ${i === 0 ? 'on' : ''}" data-d="${d}">${l}</button>`).join('')}</div>
+          <input type="date" id="rqd" value="${today}" max="${today}" ${minDate ? `min="${minDate}"` : ''} style="margin-top:10px" aria-label="Completion date"></div>
+        <div id="rqprev" class="preview"></div>
+        <label class="field"><span>Note for your manager (optional)</span><textarea id="rqn" rows="2" maxlength="500" placeholder="What you delivered, where to find it"></textarea></label>
+        <button class="btn primary block" type="submit">Send for approval</button>
+      </form>`, (root) => {
+      const di = $('#rqd', root);
+      const prev = () => {
+        const p = pointsFor(t, di.value);
+        $('#rqprev', root).innerHTML = p == null ? '' : `<b class="${p >= 0 ? 'plus' : 'minus'}">${signed(p)} points</b> if approved: ${timing(t, di.value)}.`;
+      };
+      $$('[data-d]', root).forEach(b => b.onclick = () => { di.value = b.dataset.d; $$('[data-d]', root).forEach(x => x.classList.toggle('on', x === b)); prev(); });
+      di.oninput = () => { $$('[data-d]', root).forEach(x => x.classList.toggle('on', x.dataset.d === di.value)); prev(); };
+      prev();
+      $('#rqf', root).onsubmit = async (e) => {
+        e.preventDefault();
+        if (!di.value) return toast('Choose the date you completed it.', 'bad');
+        if (di.value > today) return toast('The date cannot be in the future.', 'bad');
+        const btn = $('button[type=submit]', root); busy(btn, true);
+        try {
+          const r = await Api.requestCompletion(t.rowIndex, di.value, $('#rqn', root).value.trim());
+          t.request = { id: 'pending', status: 'Pending', completedOn: di.value, note: $('#rqn', root).value.trim() };
+          toast(r.message || 'Request sent.', 'ok'); closeSheet(); render(); sync(true);
+        } catch (err) { toast(err.message, 'bad'); busy(btn, false); }
+      };
+      return null;
+    });
+  }
+
+  async function withdraw(t, btn) {
+    busy(btn, true);
+    try { const r = await Api.cancelRequest(t.request.id); t.request.status = 'Withdrawn'; toast(r.message || 'Request withdrawn.', 'ok'); closeSheet(); render(); sync(true); }
+    catch (e) { toast(e.message, 'bad'); busy(btn, false); }
+  }
+
+  // ------------------------------------------------------------ completion request: manager side
+  function reviewCard(t, inSheet) {
+    const q = reqOf(t), p = pointsFor(t, q.completedOn);
+    return `<div class="review" data-review="${esc(q.id)}" data-row="${t.rowIndex}">
+      ${inSheet ? '<div class="review-title">Completion request</div>' : `<div class="review-head">${avatar(t.empName)}<div><b>${esc(t.empName)}</b><small>${esc(t.department || '')}</small></div></div>
+      <div class="review-task">${esc(t.assignedWork)}</div>`}
+      <div class="review-facts">Done on <b>${short(q.completedOn)}</b>, ${timing(t, q.completedOn)}${p != null ? ` <span class="${p >= 0 ? 'plus' : 'minus'}">${signed(p)} pts</span>` : ''}</div>
+      ${q.note ? `<div class="remark">${esc(q.note)}</div>` : ''}
+      <div class="review-date" hidden><label class="field"><span>Completion date</span><input type="date" class="rv-date" value="${esc(q.completedOn)}" max="${ymd(today0())}"></label></div>
+      <div class="review-reason" hidden><label class="field"><span>Reason (the employee will see this)</span><textarea class="rv-note" rows="2" maxlength="500" placeholder="What is still missing?"></textarea></label></div>
+      <div class="review-btns">
+        <button class="btn quiet" data-rv="reject">Reject</button>
+        <button class="btn primary" data-rv="approve">${ic('check')}Approve</button>
+      </div>
+      <button class="text-btn rv-change" data-rv="date">Change date</button>
+    </div>`;
+  }
+
+  function wireReviewCards(root) {
+    $$('[data-review]', root).forEach(card => {
+      const id = card.dataset.review, t = taskById(card.dataset.row);
+      const dateBox = $('.review-date', card), reasonBox = $('.review-reason', card);
+      const rejectBtn = $('[data-rv="reject"]', card), approveBtn = $('[data-rv="approve"]', card);
+      $('[data-rv="date"]', card).onclick = (e) => { dateBox.hidden = false; e.currentTarget.hidden = true; };
+      $('.rv-date', card).oninput = (e) => {
+        const p = pointsFor(t, e.target.value);
+        $('.review-facts', card).innerHTML = `Done on <b>${short(e.target.value)}</b>, ${timing(t, e.target.value)}${p != null ? ` <span class="${p >= 0 ? 'plus' : 'minus'}">${signed(p)} pts</span>` : ''}`;
+      };
+      rejectBtn.onclick = async () => {
+        if (reasonBox.hidden) { reasonBox.hidden = false; rejectBtn.textContent = 'Confirm reject'; rejectBtn.classList.add('danger'); $('.rv-note', card).focus(); return; }
+        const note = $('.rv-note', card).value.trim();
+        if (!note) return toast('Add a reason so the employee knows what to fix.', 'bad');
+        await decide(card, id, t, 'reject', null, note, rejectBtn);
+      };
+      approveBtn.onclick = () => decide(card, id, t, 'approve', dateBox.hidden ? null : $('.rv-date', card).value, '', approveBtn);
+    });
+  }
+
+  async function decide(card, id, t, decision, date, note, btn) {
+    busy(btn, true);
+    try {
+      const r = await Api.review(id, decision, date, note);
+      if (t) {
+        if (decision === 'approve') { t.status = 'Completed'; t.completedOn = date || t.request.completedOn; t.request.status = 'Approved'; }
+        else { t.request.status = 'Rejected'; t.request.reviewNote = note; }
+      }
+      toast(r.message || (decision === 'approve' ? 'Approved.' : 'Rejected.'), 'ok');
+      card.classList.add('gone');
+      setTimeout(() => {
+        card.remove();
+        updateReqBadge(); render();
+        const left = $$('[data-review]', $('#sheet-body')).length;
+        if (!left && $('#sheet').classList.contains('on')) closeSheet();
+      }, 250);
+      sync(true);
+    } catch (e) { toast(e.message, 'bad'); busy(btn, false); }
+  }
+
+  function reviewsSheet(isNew) {
+    const list = pendingTasks().sort((a, b) => String(a.request.requestedAt).localeCompare(String(b.request.requestedAt)));
+    if (!list.length) return toast('No requests waiting.', '');
+    rememberSeen();
+    openSheet(head(isNew ? `New completion request${list.length > 1 ? 's' : ''}` : 'Completion requests') + `
+      <p class="note" style="margin:-6px 0 14px">${list.length} waiting. Approving marks the task completed on the date shown and counts the points.</p>
+      ${list.map(t => reviewCard(t, false)).join('')}`, (root) => { wireReviewCards(root); return null; });
+  }
+
+  // Pop-up: show new requests to managers automatically, once each
+  const SEEN_KEY = 'mpl2_seen_requests';
+  const seenIds = () => { try { return JSON.parse(localStorage.getItem(SEEN_KEY) || '[]'); } catch (e) { return []; } };
+  function rememberSeen() { try { localStorage.setItem(SEEN_KEY, JSON.stringify(pendingTasks().map(t => t.request.id).concat(seenIds()).slice(0, 300))); } catch (e) {} }
+  function updateReqBadge() {
+    const n = S.mgr ? pendingTasks().length : 0;
+    $('#req-btn').hidden = !n;
+    $('#req-count').textContent = n > 99 ? '99+' : n;
+  }
+  function popNewRequests() {
+    if (!S.mgr || !S.data) return;
+    updateReqBadge();
+    const seen = new Set(seenIds());
+    const fresh = pendingTasks().filter(t => !seen.has(t.request.id));
+    if (fresh.length && !$('#sheet').classList.contains('on') && !document.hidden) reviewsSheet(true);
   }
 
   // Assign a task
@@ -570,6 +742,9 @@
     $('#login-form').addEventListener('submit', onLogin);
     $('#login-server').onclick = () => serverSheet();
     $('#me-btn').onclick = meSheet;
+    $('#req-btn').onclick = () => reviewsSheet(false);
+    // Managers: check for new requests every 2 minutes while the app is open
+    setInterval(() => { if (S.user && S.mgr && !document.hidden && !$('#sheet').classList.contains('on')) sync(true); }, 120000);
     $('#fab').onclick = () => assignSheet();
     $('#scrim').onclick = () => closeSheet();
     document.addEventListener('click', e => {
@@ -580,6 +755,7 @@
       const task = t.closest('[data-task]'); if (task) { if ($('#sheet').classList.contains('on')) { closeSheet(); setTimeout(() => taskSheet(task.dataset.task), 260); } else taskSheet(task.dataset.task); return; }
       const person = t.closest('[data-person]'); if (person) return personSheet(person.dataset.person);
       const at = t.closest('[data-assign-to]'); if (at) { closeSheet(); setTimeout(() => assignSheet(at.dataset.assignTo), 260); return; }
+      if (t.closest('[data-open-reqs]')) return reviewsSheet(false);
       if (t.closest('[data-close]')) return closeSheet();
       const seg = t.closest('[data-seg]'); if (seg) { S.taskSeg = seg.dataset.seg; $$('[data-seg]').forEach(b => b.classList.toggle('on', b === seg)); return taskList(); }
     });

@@ -81,6 +81,10 @@
     setRemarks: (rowIndex, remarks) => call('updateTaskRemarks', { rowIndex, remarks }),
     setRepeat: (rowIndex, repeatFrequency) => call('updateTaskRepeat', { rowIndex, repeatFrequency }),
     remind: (rowIndex) => call('sendReminder', { rowIndex }),
-    changePassword: (currentPassword, newPassword) => call('changePassword', { currentPassword, newPassword })
+    changePassword: (currentPassword, newPassword) => call('changePassword', { currentPassword, newPassword }),
+    // Completion requests
+    requestCompletion: (rowIndex, completedOn, note) => call('requestCompletion', { rowIndex, completedOn, note }),
+    cancelRequest: (requestId) => call('cancelCompletionRequest', { requestId }),
+    review: (requestId, decision, completedOn, note) => call('reviewCompletion', { requestId, decision, completedOn, note })
   };
 })();

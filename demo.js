@@ -83,6 +83,22 @@
     return { leaderboard: list, winner: list[0] && list[0].totalPoints > 0 ? list[0] : null, monthList: [MONTH], currentMonth: MONTH };
   }
 
+  // Completion requests (demo). One is pre-filled so managers see the pop-up.
+  const requests = [];
+  let rq = 1;
+  function addReq(t, completedOn, note) {
+    const r = { id: 'CR-DEMO-' + (rq++), rowIndex: t.rowIndex, empId: t.empId, status: 'Pending', completedOn, note: note || '', requestedAt: new Date().toISOString(), reviewNote: '', finalDate: '' };
+    requests.push(r); return r;
+  }
+  addReq(tasks.find(t => t.assignedWork.startsWith('Third-party inspection')), ymd(day(0)), 'Inspector signed off at 3 PM, report attached in mail');
+  addReq(tasks.find(t => t.assignedWork.startsWith('Dispatch plan')), ymd(day(-1)), '');
+  function attachReqs(list) {
+    return list.map(t => {
+      const r = requests.filter(x => x.rowIndex === t.rowIndex).slice(-1)[0];
+      return r ? { ...t, request: { id: r.id, status: r.status, completedOn: r.completedOn, note: r.note, requestedAt: r.requestedAt, reviewNote: r.reviewNote, finalDate: r.finalDate } } : t;
+    });
+  }
+
   let me = null;
   const wait = (ms) => new Promise(r => setTimeout(r, ms));
   const isMgr = () => me && /manager|admin/i.test(me.role);
@@ -103,7 +119,10 @@
       case 'logout': me = null; return true;
       case 'getPortalData': {
         const lb = leaderboard(); const mine = lb.leaderboard.find(e => e.empId === me.empId);
-        return { user: me, tasks: isMgr() ? tasks.slice() : tasks.filter(t => t.empId === me.empId), employees: isMgr() ? people.filter(e => e.role === 'Employee') : [], ...lb,
+        const vis = attachReqs(isMgr() ? tasks.slice() : tasks.filter(t => t.empId === me.empId));
+        return { user: me, tasks: vis, employees: isMgr() ? people.filter(e => e.role === 'Employee') : [], ...lb,
+          pendingRequests: isMgr() ? vis.filter(t => t.request && t.request.status === 'Pending').map(t => ({ id: t.request.id, rowIndex: t.rowIndex })) : undefined,
+          pointsRules: { onTime: 10, earlyPerDay: 2, maxEarly: 6, lateFlat: -5, latePerDay: -2 },
           personalStats: mine ? { rank: mine.rank, totalPoints: mine.totalPoints, onTimeRate: mine.onTimeRate, completedOnTime: mine.completedOnTime, completedLate: mine.completedLate, pending: mine.pending, overdue: mine.overdue } : { rank: '-', totalPoints: 0, onTimeRate: 0, completedOnTime: 0, completedLate: 0, pending: 0, overdue: 0 } };
       }
       case 'delegateTask': {
@@ -111,11 +130,33 @@
         tasks.unshift(metrics({ rowIndex: row++, month: MONTH, date: ymd(day(0)), empId: e.empId, empName: e.name, email: e.email, mobileNo: e.mobileNo, department: e.department, designation: e.designation, assignedWork: t.assignedWork, dueDate: t.dueDate, completedOn: '', status: 'Pending', remarks: t.remarks || '', repeatFrequency: t.repeatFrequency || 'One-Time', nextRepeatDate: '' }));
         return { success: true, message: 'Task assigned to ' + e.name + '.' };
       }
-      case 'updateTaskStatus': { const t = find(p.rowIndex); t.status = p.status; t.completedOn = p.status === 'Completed' ? ymd(day(0)) : ''; metrics(t); return { success: true }; }
+      case 'updateTaskStatus': { if (p.status === 'Completed') requests.filter(r => r.rowIndex === Number(p.rowIndex) && r.status === 'Pending').forEach(r => { r.status = 'Approved'; r.finalDate = ymd(day(0)); });
+        const t = find(p.rowIndex); t.status = p.status; t.completedOn = p.status === 'Completed' ? ymd(day(0)) : ''; metrics(t); return { success: true }; }
       case 'updateTaskRemarks': find(p.rowIndex).remarks = p.remarks; return { success: true, message: 'Remarks saved.' };
       case 'updateTaskRepeat': { const t = find(p.rowIndex); t.repeatFrequency = p.repeatFrequency; t.nextRepeatDate = p.repeatFrequency === 'One-Time' ? '' : ymd(day(5)); return { success: true, message: p.repeatFrequency === 'One-Time' ? 'Repeat turned off.' : 'Repeats ' + p.repeatFrequency.toLowerCase() + '.' }; }
       case 'sendReminder': return { success: true, message: 'Reminder sent by email and WhatsApp.' };
       case 'changePassword': return { success: true, message: 'Password changed (demo — nothing saved).' };
+      case 'requestCompletion': {
+        const t = find(p.rowIndex);
+        if (!t || t.empId !== me.empId) { const e = new Error('You can only request completion of your own tasks.'); e.code = 'API'; throw e; }
+        if (p.completedOn > ymd(day(0))) { const e = new Error('The completion date cannot be in the future.'); e.code = 'API'; throw e; }
+        if (requests.some(r => r.rowIndex === t.rowIndex && r.status === 'Pending')) { const e = new Error('A request for this task is already waiting for approval.'); e.code = 'API'; throw e; }
+        addReq(t, p.completedOn, p.note); return { success: true, message: 'Request sent. Your manager will review it.' };
+      }
+      case 'cancelCompletionRequest': { const r = requests.find(x => x.id === p.requestId); r.status = 'Withdrawn'; return { success: true, message: 'Request withdrawn.' }; }
+      case 'reviewCompletion': {
+        if (!isMgr()) { const e = new Error('Only Manager/Admin users can review requests.'); e.code = 'API'; throw e; }
+        const r = requests.find(x => x.id === p.requestId);
+        if (!r || r.status !== 'Pending') { const e = new Error('This request was already reviewed.'); e.code = 'API'; throw e; }
+        const t = find(r.rowIndex);
+        if (p.decision === 'reject') {
+          if (!p.note) { const e = new Error('Add a reason so the employee knows what to fix.'); e.code = 'API'; throw e; }
+          r.status = 'Rejected'; r.reviewNote = p.note; return { success: true, message: 'Request rejected. ' + t.empName + ' has been told why.' };
+        }
+        r.status = 'Approved'; r.finalDate = p.completedOn || r.completedOn;
+        t.status = 'Completed'; t.completedOn = r.finalDate; metrics(t);
+        return { success: true, message: 'Approved. ' + t.empName.split(' ')[0] + ' gets ' + (t.rewardPoints >= 0 ? '+' : '') + t.rewardPoints + ' points.' };
+      }
     }
     throw new Error('Unknown action');
   }

@@ -275,6 +275,39 @@ button.step:disabled { cursor: default; }
 .me-head b { display: block; font: 700 22px/1.1 var(--display); }
 .me-head small { color: var(--muted); }
 
+/* ---------- Completion requests ---------- */
+.bell-btn { position: relative; width: 40px; height: 40px; display: grid; place-items: center; border-radius: 50%; color: var(--link); background: var(--surface); }
+.bell-btn .count { position: absolute; top: -3px; right: -3px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px; background: var(--late); color: #fff; font: 700 11px/19px var(--text); text-align: center; }
+.req-tag { color: var(--soon); font-weight: 600; }
+.req-tag.no { color: var(--late); }
+.req-banner { width: calc(100% - 32px); margin: 0 16px 18px; display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 18px; text-align: left;
+  background: var(--soon-soft); color: var(--ink); border: 1.5px solid color-mix(in srgb, var(--soon) 35%, transparent); }
+.req-banner > svg:first-child { width: 26px; height: 26px; color: var(--soon); }
+.req-banner span { flex: 1; min-width: 0; }
+.req-banner b { display: block; font: 700 17px/1.2 var(--display); }
+.req-banner small { color: var(--muted); font-size: 13px; }
+.req-box { display: flex; flex-direction: column; gap: 4px; margin: 0 0 14px; padding: 12px 14px; border-radius: 14px; font-size: 14px; }
+.req-box b { font: 700 17px var(--display); }
+.req-box .text-btn { align-self: flex-start; margin-top: 4px; }
+.req-box.wait { background: var(--soon-soft); } .req-box.wait b { color: var(--soon); }
+.req-box.no { background: var(--late-soft); } .req-box.no b { color: var(--late); }
+.preview { margin: -4px 0 14px; font-size: 14px; color: var(--ink-2); }
+.plus { color: var(--done); } .minus { color: var(--late); }
+.review { margin: 0 0 14px; padding: 14px; border-radius: 18px; background: var(--steel); border: 1.5px solid var(--steel-2); transition: opacity .2s, transform .2s; }
+.review.gone { opacity: 0; transform: translateX(30px); }
+.review-head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.review-head .av { width: 36px; height: 36px; font-size: 13px; }
+.review-head small { display: block; color: var(--muted); font-size: 12.5px; }
+.review-title { font: 700 18px var(--display); color: var(--soon); margin-bottom: 6px; }
+.review-task { font-weight: 600; margin-bottom: 4px; overflow-wrap: anywhere; }
+.review-facts { font-size: 14px; color: var(--ink-2); margin-bottom: 10px; }
+.review-facts span { font-weight: 700; margin-left: 4px; }
+.review .remark { background: var(--surface); margin-bottom: 12px; }
+.review-btns { display: grid; grid-template-columns: 1fr 1.4fr; gap: 8px; }
+.review-btns .btn { min-height: 44px; }
+.rv-change { display: block; margin: 10px auto 0; }
+.review .field { margin-bottom: 12px; }
+
 /* ---------- Toasts ---------- */
 .toasts { position: fixed; left: 16px; right: 16px; bottom: calc(var(--nav-h) + var(--safe-b) + 84px); z-index: 60; display: flex; flex-direction: column; gap: 8px; align-items: center; pointer-events: none; }
 .toast { max-width: 520px; display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 14px; background: #24313B; color: #fff; font-size: 14px; font-weight: 500;
